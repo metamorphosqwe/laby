@@ -1,1 +1,0 @@
-Minimum queens: 2

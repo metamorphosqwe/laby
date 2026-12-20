@@ -1,3 +1,0 @@
-Isomorphic: NO
-Tree1: height=5 balanced=YES
-Tree2: height=31 balanced=NO
