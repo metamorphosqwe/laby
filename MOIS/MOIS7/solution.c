@@ -26,6 +26,20 @@ static int element_order(int value, int identity) {
     return 0;
 }
 
+static int num_width(int v) {
+    int w = 1;
+    while (v >= 10) { w++; v /= 10; }
+    return w;
+}
+
+static void sort_set(int *a, int n) {
+    for (int i = 1; i < n; ++i) {
+        int t = a[i], j = i - 1;
+        while (j >= 0 && a[j] > t) { a[j + 1] = a[j]; --j; }
+        a[j + 1] = t;
+    }
+}
+
 static void print_set(const int *set, int count) {
     printf("{");
     for (int i = 0; i < count; ++i)
@@ -33,9 +47,32 @@ static void print_set(const int *set, int count) {
     printf("}");
 }
 
+/* Таблица Кэли для множества set (подгруппа или вся группа) */
+static void print_cayley(const int *set, int n) {
+    int w = 1;
+    for (int i = 0; i < n; ++i) {
+        int d = num_width(set[i]);
+        if (d > w) w = d;
+    }
+    printf("  %*c |", w, is_addition ? '+' : '*');
+    for (int j = 0; j < n; ++j) printf(" %*d", w, set[j]);
+    printf("\n  ");
+    for (int k = 0; k < w; ++k) putchar('-');
+    printf("-+");
+    for (int j = 0; j < n; ++j)
+        for (int k = 0; k < w + 1; ++k) putchar('-');
+    putchar('\n');
+    for (int i = 0; i < n; ++i) {
+        printf("  %*d |", w, set[i]);
+        for (int j = 0; j < n; ++j)
+            printf(" %*d", w, operation(set[i], set[j]));
+        putchar('\n');
+    }
+}
+
 static void solve_permutation(FILE *input) {
     int n, p[101], visited[101] = {0}, cycle_lengths[101], cycle_count = 0;
-    long long inversions = 0, order = 1;
+    long long inversions = 0, transpositions = 0, order = 1;
     if (fscanf(input, "%d", &n) != 1 || n < 1 || n > 100) {
         fprintf(stderr, "Invalid permutation size\n");
         exit(1);
@@ -50,7 +87,9 @@ static void solve_permutation(FILE *input) {
         for (int j = 1; j < i; ++j)
             if (p[j] > p[i]) ++inversions;
     }
-    printf("Cycles:");
+    printf("Permutation (second row):");
+    for (int i = 1; i <= n; ++i) printf(" %d", p[i]);
+    printf("\nCycles:");
     for (int i = 1; i <= n; ++i) {
         if (visited[i]) continue;
         int v = i, length = 0;
@@ -63,14 +102,21 @@ static void solve_permutation(FILE *input) {
         } while (v != i);
         printf(")");
         cycle_lengths[cycle_count++] = length;
+        transpositions += length - 1;   /* цикл длины k = k-1 транспозиций */
     }
     for (int i = 0; i < cycle_count; ++i) {
         int a = (int)order, b = cycle_lengths[i];
         while (b) { int r = a % b; a = b; b = r; }
         order = order / a * cycle_lengths[i];
     }
-    printf("\nOrder: %lld\nParity: %s\nInversions: %lld\n",
-           order, inversions % 2 ? "odd" : "even", inversions);
+    printf("\nOrder (lcm of cycle lengths): %lld\n", order);
+    printf("Transpositions in decomposition: %lld -> %s\n",
+           transpositions, transpositions % 2 ? "odd" : "even");
+    printf("Inversions: %lld -> %s\n",
+           inversions, inversions % 2 ? "odd" : "even");
+    printf("Parity: %s (both methods %s)\n",
+           inversions % 2 ? "odd" : "even",
+           (inversions % 2) == (transpositions % 2) ? "agree" : "DISAGREE");
 }
 
 static int subgroup_sets[MAX_G][MAX_G], subgroup_sizes[MAX_G], subgroup_count;
@@ -84,19 +130,32 @@ static void add_subgroup(int generator, int identity) {
         set[count++] = current;
         current = operation(current, generator);
     } while (count < MAX_G);
+    sort_set(set, count);
     for (int i = 0; i < subgroup_count; ++i) {
         if (subgroup_sizes[i] != count) continue;
         int same = 1;
-        for (int j = 0; j < count; ++j) {
-            int present = 0;
-            for (int k = 0; k < count; ++k)
-                if (set[j] == subgroup_sets[i][k]) present = 1;
-            if (!present) same = 0;
-        }
+        for (int j = 0; j < count; ++j)
+            if (set[j] != subgroup_sets[i][j]) same = 0;
         if (same) return;
     }
     for (int i = 0; i < count; ++i) subgroup_sets[subgroup_count][i] = set[i];
     subgroup_sizes[subgroup_count++] = count;
+}
+
+/* подгруппы по возрастанию порядка */
+static void sort_subgroups(void) {
+    for (int i = 0; i < subgroup_count; ++i)
+        for (int j = i + 1; j < subgroup_count; ++j)
+            if (subgroup_sizes[j] < subgroup_sizes[i]) {
+                int t = subgroup_sizes[i];
+                subgroup_sizes[i] = subgroup_sizes[j];
+                subgroup_sizes[j] = t;
+                for (int k = 0; k < MAX_G; ++k) {
+                    t = subgroup_sets[i][k];
+                    subgroup_sets[i][k] = subgroup_sets[j][k];
+                    subgroup_sets[j][k] = t;
+                }
+            }
 }
 
 static void solve_group(FILE *input) {
@@ -132,18 +191,19 @@ static void solve_group(FILE *input) {
         if (valid) { identity = group[i]; break; }
     }
     if (identity < 0) {
-        fprintf(stderr, "Input set is not closed under the operation\n");
+        fprintf(stderr, "Input set has no identity element\n");
         exit(1);
     }
 
-    printf("Identity: %d\nOrders:", identity);
+    printf("Group: (%s mod %d), %d elements\n",
+           is_addition ? "addition" : "multiplication", modulus, count);
+    printf("Identity element: %d\n\n", identity);
+
+    printf("Element | Order | Inverse\n");
+    printf("--------+-------+--------\n");
+    int generators[MAX_G], generator_count = 0;
     for (int i = 0; i < count; ++i) {
         int order = element_order(group[i], identity);
-        printf(" %d:%d", group[i], order);
-        if (order == count) cyclic = 1;
-    }
-    printf("\nInverses:");
-    for (int i = 0; i < count; ++i) {
         int inverse = -1;
         for (int j = 0; j < count; ++j)
             if (operation(group[i], group[j]) == identity) {
@@ -154,21 +214,21 @@ static void solve_group(FILE *input) {
             fprintf(stderr, "Input set contains a non-invertible element\n");
             exit(1);
         }
-        printf(" %d:%d", group[i], inverse);
+        printf("%7d | %5d | %7d\n", group[i], order, inverse);
+        if (order == count) { cyclic = 1; generators[generator_count++] = group[i]; }
     }
-    printf("\nCyclic: %s\nCayley table:\n   ", cyclic ? "YES" : "NO");
-    for (int j = 0; j < count; ++j) printf(" %d", group[j]);
-    putchar('\n');
-    for (int i = 0; i < count; ++i) {
-        printf("%d:", group[i]);
-        for (int j = 0; j < count; ++j) printf(" %d", operation(group[i], group[j]));
-        putchar('\n');
-    }
-    printf("Subgroups:\n");
+    printf("\nCyclic: %s", cyclic ? "YES, generators of G: " : "NO");
+    if (cyclic) print_set(generators, generator_count);
+    printf("\n\nCayley table of G:\n");
+    print_cayley(group, count);
+
     subgroup_count = 0;
     for (int i = 0; i < count; ++i) add_subgroup(group[i], identity);
+    sort_subgroups();
+
+    printf("\nSubgroups, generators and left cosets:\n");
     for (int i = 0; i < subgroup_count; ++i) {
-        int generated_by[MAX_G], generators = 0;
+        int generated_by[MAX_G], gens = 0;
         for (int g = 0; g < count; ++g) {
             int generated[MAX_G], size = 0, x = identity;
             do {
@@ -183,19 +243,20 @@ static void solve_group(FILE *input) {
                     if (generated[j] == subgroup_sets[i][k]) found = 1;
                 if (!found) same = 0;
             }
-            if (same) generated_by[generators++] = group[g];
+            if (same) generated_by[gens++] = group[g];
         }
-        printf("H%d=", i + 1);
+        printf("H%d = ", i + 1);
         print_set(subgroup_sets[i], subgroup_sizes[i]);
-        printf(" generated by ");
-        print_set(generated_by, generators);
-        printf("\nCosets:");
+        printf(", order %d, generated by ", subgroup_sizes[i]);
+        print_set(generated_by, gens);
+        printf("\n    cosets:");
         int used[MAX_G] = {0};
         quotient_count[i] = 0;
         for (int g = 0; g < count; ++g) {
             int coset[MAX_G], coset_count = 0;
             for (int j = 0; j < subgroup_sizes[i]; ++j)
                 coset[coset_count++] = operation(subgroup_sets[i][j], group[g]);
+            sort_set(coset, coset_count);
             int all_used = 1;
             for (int j = 0; j < coset_count; ++j) {
                 int index = index_of(coset[j]);
@@ -214,30 +275,37 @@ static void solve_group(FILE *input) {
         putchar('\n');
     }
 
-    printf("Cayley table of H1:\n   ");
-    for (int j = 0; j < subgroup_sizes[0]; ++j)
-        printf(" %d", subgroup_sets[0][j]);
-    putchar('\n');
-    for (int i = 0; i < subgroup_sizes[0]; ++i) {
-        printf("%d:", subgroup_sets[0][i]);
-        for (int j = 0; j < subgroup_sizes[0]; ++j)
-            printf(" %d", operation(subgroup_sets[0][i], subgroup_sets[0][j]));
-        putchar('\n');
+    int proper = 0;
+    for (int i = 0; i < subgroup_count; ++i) {
+        if (subgroup_sizes[i] == 1 || subgroup_sizes[i] == count) continue;
+        printf("\nCayley table of H%d = ", i + 1);
+        print_set(subgroup_sets[i], subgroup_sizes[i]);
+        printf(":\n");
+        print_cayley(subgroup_sets[i], subgroup_sizes[i]);
+        proper = 1;
     }
+    if (!proper)
+        printf("\nNo proper non-trivial subgroups, no Cayley tables of subgroups to print.\n");
 
-    printf("Factor groups:\n");
+    printf("\nFactor groups G/Hk:\n");
     for (int h = 0; h < subgroup_count; ++h) {
         int q_count = quotient_count[h];
-        printf("G/H%d cosets:", h + 1);
+        printf("\nG/H%d: %d cosets\n  ", h + 1, q_count);
         for (int q = 0; q < q_count; ++q) {
-            printf(" C%d=", q + 1);
+            printf("%sC%d=", q ? "  " : "", q + 1);
             print_set(quotient_cosets[h][q], subgroup_sizes[h]);
         }
-        printf("\nG/H%d Cayley table:\n   ", h + 1);
-        for (int q = 0; q < q_count; ++q) printf(" C%d", q + 1);
+        int w = num_width(q_count) + 1;
+        printf("\n  %*s |", w, "*");
+        for (int q = 0; q < q_count; ++q) printf(" C%-*d", w - 1, q + 1);
+        printf("\n  ");
+        for (int k = 0; k < w; ++k) putchar('-');
+        printf("-+");
+        for (int q = 0; q < q_count; ++q)
+            for (int k = 0; k < w + 1; ++k) putchar('-');
         putchar('\n');
         for (int a = 0; a < q_count; ++a) {
-            printf("C%d:", a + 1);
+            printf("  C%-*d |", w - 1, a + 1);
             for (int b = 0; b < q_count; ++b) {
                 int product = operation(quotient_cosets[h][a][0],
                                         quotient_cosets[h][b][0]);
@@ -245,7 +313,7 @@ static void solve_group(FILE *input) {
                 for (int q = 0; q < q_count; ++q)
                     for (int j = 0; j < subgroup_sizes[h]; ++j)
                         if (quotient_cosets[h][q][j] == product) result = q;
-                printf(" C%d", result + 1);
+                printf(" C%-*d", w - 1, result + 1);
             }
             putchar('\n');
         }
@@ -259,18 +327,14 @@ static void solve_homomorphism(FILE *input) {
         exit(1);
     }
     int domain = variant == 1 ? 8 : 4;
-    int codomain[4] = {1, 2, 3, 4};
+    int codomain_size = 4;
     int base = 2, target_modulus = 5;
-    if (variant == 2) {
-        codomain[0] = 1; codomain[1] = 3; codomain[2] = 9; codomain[3] = 27;
-        base = 3;
-        target_modulus = 80;
-    }
-    int image[8], kernel[8], kernel_count = 0, image_values[4], image_count = 0;
-    int exponent_modulus = 4;
+    if (variant == 2) { base = 3; target_modulus = 80; }
+
+    int image[8], kernel[8], kernel_count = 0, image_values[8], image_count = 0;
     for (int x = 0; x < domain; ++x) {
-        int exponent = x % exponent_modulus, value = 1;
-        for (int i = 0; i < exponent; ++i) value = value * base % target_modulus;
+        int value = 1;
+        for (int i = 0; i < x; ++i) value = value * base % target_modulus;
         image[x] = value;
         if (value == 1) kernel[kernel_count++] = x;
         int found = 0;
@@ -278,17 +342,35 @@ static void solve_homomorphism(FILE *input) {
             if (image_values[j] == value) found = 1;
         if (!found) image_values[image_count++] = value;
     }
-    printf("Mapping Z%d -> {%d, %d, %d, %d} (multiplication mod %d):\n",
-           domain, codomain[0], codomain[1], codomain[2], codomain[3], target_modulus);
-    for (int x = 0; x < domain; ++x) printf("%d -> %d\n", x, image[x]);
+    sort_set(image_values, image_count);
+
+    int ok = 1;   /* проверка f(a + b) = f(a) * f(b) */
+    for (int a = 0; a < domain; ++a)
+        for (int b = 0; b < domain; ++b)
+            if (image[(a + b) % domain] != image[a] * image[b] % target_modulus) ok = 0;
+
+    int injective = kernel_count == 1;
+    int surjective = image_count == codomain_size;
+
+    printf("G  = (Z%d, + mod %d)\n", domain, domain);
+    printf("G' = (%s, * mod %d)\n",
+           variant == 1 ? "{1, 2, 3, 4}" : "{1, 3, 9, 27}", target_modulus);
+    printf("f(x) = %d^x mod %d\n\n", base, target_modulus);
+    printf("  x | f(x)\n----+-----\n");
+    for (int x = 0; x < domain; ++x) printf("  %d | %d\n", x, image[x]);
+    printf("\nHomomorphism check f(a+b) = f(a)*f(b) for all a, b: %s\n", ok ? "OK" : "FAILED");
     printf("Kernel: ");
     print_set(kernel, kernel_count);
-    printf("\nImage: ");
+    printf(", |Ker f| = %d\nImage:  ", kernel_count);
     print_set(image_values, image_count);
-    printf("\nInjective: %s\nSurjective: %s\nIsomorphism: %s\n",
-           kernel_count == 1 ? "YES" : "NO",
-           image_count == 4 ? "YES" : "NO",
-           kernel_count == 1 && image_count == 4 && domain == 4 ? "YES" : "NO");
+    printf(", |Im f| = %d\n", image_count);
+    printf("|G| = |Ker f| * |Im f|: %d = %d * %d\n", domain, kernel_count, image_count);
+    printf("Injective:  %s\nSurjective: %s\n", injective ? "YES" : "NO", surjective ? "YES" : "NO");
+    printf("Type: %s\n",
+           injective && surjective ? "isomorphism" :
+           surjective ? "epimorphism (surjective, not injective)" :
+           injective ? "monomorphism (injective, not surjective)" :
+                       "homomorphism (neither injective nor surjective)");
 }
 
 int main(int argc, char **argv) {
