@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #define MAX_G 16
 
@@ -70,7 +71,36 @@ static void print_cayley(const int *set, int n) {
     }
 }
 
-static void solve_permutation(FILE *input) {
+static void write_next_permutations(FILE *output, const int *permutation, int n) {
+    int current[101];
+    for (int i = 1; i <= n; ++i) current[i] = permutation[i];
+
+    do {
+        for (int i = 1; i <= n; ++i) {
+            if (n < 10) fprintf(output, "%d", current[i]);
+            else fprintf(output, "%s%d", i == 1 ? "" : " ", current[i]);
+        }
+        fputc('\n', output);
+
+        int pivot = n - 1;
+        while (pivot >= 1 && current[pivot] >= current[pivot + 1]) --pivot;
+        if (pivot == 0) break;
+
+        int successor = n;
+        while (current[successor] <= current[pivot]) --successor;
+        int temp = current[pivot];
+        current[pivot] = current[successor];
+        current[successor] = temp;
+
+        for (int left = pivot + 1, right = n; left < right; ++left, --right) {
+            temp = current[left];
+            current[left] = current[right];
+            current[right] = temp;
+        }
+    } while (1);
+}
+
+static void solve_permutation(FILE *input, FILE *permutation_output) {
     int n, p[101], visited[101] = {0}, cycle_lengths[101], cycle_count = 0;
     long long inversions = 0, transpositions = 0, order = 1;
     if (fscanf(input, "%d", &n) != 1 || n < 1 || n > 100) {
@@ -87,6 +117,7 @@ static void solve_permutation(FILE *input) {
         for (int j = 1; j < i; ++j)
             if (p[j] > p[i]) ++inversions;
     }
+    if (permutation_output) write_next_permutations(permutation_output, p, n);
     printf("Permutation (second row):");
     for (int i = 1; i <= n; ++i) printf(" %d", p[i]);
     printf("\nCycles:");
@@ -375,19 +406,52 @@ static void solve_homomorphism(FILE *input) {
 
 int main(int argc, char **argv) {
     FILE *input = stdin;
+    FILE *permutation_output = NULL;
     int mode;
     if (argc > 1) {
         input = fopen(argv[1], "r");
         if (!input) { perror(argv[1]); return 1; }
+
+        const char *base = strrchr(argv[1], '/');
+        const char *backslash = strrchr(argv[1], '\\');
+        if (!base || (backslash && backslash > base)) base = backslash;
+        base = base ? base + 1 : argv[1];
+        if (strlen(base) == 10 && strncmp(base, "test", 4) == 0 &&
+            base[4] >= '0' && base[4] <= '9' &&
+            base[5] >= '0' && base[5] <= '9' &&
+            strcmp(base + 6, ".txt") == 0) {
+            char output_path[4096];
+            size_t directory_length = (size_t)(base - argv[1]);
+            if (directory_length + 20 >= sizeof output_path) {
+                fprintf(stderr, "Input path is too long\n");
+                fclose(input);
+                return 1;
+            }
+            memcpy(output_path, argv[1], directory_length);
+            snprintf(output_path + directory_length,
+                     sizeof output_path - directory_length,
+                     "test_%c%c_output.txt", base[4], base[5]);
+            permutation_output = fopen(output_path, "w");
+            if (!permutation_output) {
+                perror(output_path);
+                fclose(input);
+                return 1;
+            }
+        }
     }
     if (fscanf(input, "%d", &mode) != 1) {
         fprintf(stderr, "Missing mode\n");
         return 1;
     }
-    if (mode == 1) solve_permutation(input);
+    if (mode == 1) solve_permutation(input, permutation_output);
     else if (mode == 2) solve_group(input);
     else if (mode == 3) solve_homomorphism(input);
     else { fprintf(stderr, "Mode must be 1, 2, or 3\n"); return 1; }
+    if (permutation_output && fclose(permutation_output) != 0) {
+        perror("Could not finish permutation output file");
+        if (input != stdin) fclose(input);
+        return 1;
+    }
     if (input != stdin) fclose(input);
     return 0;
 }
